@@ -111,7 +111,7 @@ pub fn activities_and_powers(db: &Db, inp: &TimerInputs<'_>, powers_scene: Optio
     }
     let clock_sources: Vec<String> = s.clocks.iter().filter(|c| !c.is_virtual()).flat_map(|c| c.sources.iter().cloned()).collect();
     let mut env = vyges_rsz::env::sdc_env(&s, &libs, &netlist)?;
-    env.constants = constants;
+    env.constants = constants.into();
     let propagated = !s.propagated.is_empty();
     // One graph per scene, each timed with its own libraries: the slew bound reads every
     // analysis point. The propagation walks the first (every scene has the same graph).
