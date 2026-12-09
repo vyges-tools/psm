@@ -150,7 +150,10 @@ pub fn activities_and_powers(db: &Db, inp: &TimerInputs<'_>, powers_scene: Optio
     let gp = graphs.get(ps).ok_or_else(|| format!("scene {ps} is not defined"))?;
     let avg_rf_slew = power_scene_avg_rf_slews(&gp.slew, |v| gp.vertices[v].is_driver, |v, w| gp.vertices[v].conn == gp.vertices[w].conn, |v| gp.ideal_clock.contains(&v));
     let min_period = if ssdc.clocks.is_empty() { 0.0 } else { ssdc.clocks.iter().map(|c| c.period).fold(f32::INFINITY, f32::min) };
-    let inputs = ActivityInputs { level: &level, clock_source: &clock_source, is_clock: &is_clock, clock: &clock, avg_rf_slew: &avg_rf_slew, clk_period: &clk_period, constant: &constant, min_period, time_unit: time_scale };
+    // The period of the clock whose network reaches each pin (sta P6: registers sample their data
+    // at their enabled clock edges).
+    let clk_network_period = vyges_sta::search::clock_network_periods(g, &ssdc);
+    let inputs = ActivityInputs { level: &level, clock_source: &clock_source, is_clock: &is_clock, clock: &clock, avg_rf_slew: &avg_rf_slew, clk_period: &clk_period, clk_network_period: &clk_network_period, constant: &constant, min_period, time_unit: time_scale };
     let act = power::ensure_activities(g, &inputs)?;
     let Some(k) = powers_scene else { return Ok((act, Vec::new())) };
     let gk = graphs.get(k).ok_or_else(|| format!("scene {k} is not defined"))?;
