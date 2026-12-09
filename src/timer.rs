@@ -140,14 +140,19 @@ pub fn activities_and_powers(db: &Db, inp: &TimerInputs<'_>, powers_scene: Optio
         .collect();
     let constant: Vec<Option<bool>> = (0..g.vertices.len()).map(|x| g.sdc.constants.get(&g.vname(x)).copied()).collect();
     let clk_period: Vec<Option<f32>> = (0..n).map(|v| search.find_clk(v).map(|c| c.period)).collect();
-    let min_rf_slew: Vec<f32> = (0..n).map(|v| graphs.iter().map(|gk| min_rf_slew(&gk.slew[v])).fold(f32::INFINITY, f32::min)).collect();
-    let min_period = if ssdc.clocks.is_empty() { 0.0 } else { ssdc.clocks.iter().map(|c| c.period).fold(f32::INFINITY, f32::min) };
-    let inputs = ActivityInputs { level: &level, clock_source: &clock_source, is_clock: &is_clock, clock: &clock, min_rf_slew: &min_rf_slew, clk_period: &clk_period, constant: &constant, min_period, time_unit: time_scale };
-    let act = power::ensure_activities(g, &inputs)?;
-    let Some(k) = powers_scene else { return Ok((act, Vec::new())) };
-    if sdc_text.lines().any(|l| l.split_whitespace().next() == Some("set_clock_transition")) {
+    // The 1/slew bound reads the POWER scene's slews (`ensureActivities(scene)`), an ideal clock pin
+    // its ideal slew: 0 without `set_clock_transition`, which is refused where an ideal clock is
+    // read (the bound with clocks ideal, the instance powers).
+    if sdc_text.lines().any(|l| l.split_whitespace().next() == Some("set_clock_transition")) && (powers_scene.is_some() || !propagated) {
         return Err("set_clock_transition (an ideal clock's slew) is not modelled".into());
     }
+    let ps = powers_scene.unwrap_or(0);
+    let gp = graphs.get(ps).ok_or_else(|| format!("scene {ps} is not defined"))?;
+    let avg_rf_slew = power_scene_avg_rf_slews(&gp.slew, |v| gp.vertices[v].is_driver, |v, w| gp.vertices[v].conn == gp.vertices[w].conn, |v| gp.ideal_clock.contains(&v));
+    let min_period = if ssdc.clocks.is_empty() { 0.0 } else { ssdc.clocks.iter().map(|c| c.period).fold(f32::INFINITY, f32::min) };
+    let inputs = ActivityInputs { level: &level, clock_source: &clock_source, is_clock: &is_clock, clock: &clock, avg_rf_slew: &avg_rf_slew, clk_period: &clk_period, constant: &constant, min_period, time_unit: time_scale };
+    let act = power::ensure_activities(g, &inputs)?;
+    let Some(k) = powers_scene else { return Ok((act, Vec::new())) };
     let gk = graphs.get(k).ok_or_else(|| format!("scene {k} is not defined"))?;
     // A pin's vertices: its first, then a bidirect pin's driver (same name).
     let pin_drvr = |v: usize| -> Option<usize> {
@@ -198,15 +203,37 @@ fn unlinked_masters(db: &Db, libs: &Libs) -> Result<HashMap<String, Vec<(String,
     Ok(out)
 }
 
-/// `getMinRfSlew`: over the analysis points (one scene: min, then max), the least of the rise and
-/// fall slews' mean: `rise + fall` in float, halved in double, narrowed.
-pub fn min_rf_slew(slew: &[[f32; 2]; 2]) -> f32 {
-    let mut least = f32::INFINITY;
-    for mm in [vyges_sta::liberty::MIN, vyges_sta::liberty::MAX] {
-        let avg = (f64::from(slew[vyges_sta::liberty::RISE][mm] + slew[vyges_sta::liberty::FALL][mm]) / 2.0) as f32;
-        if avg < least {
-            least = avg;
-        }
+/// `Power::getAvgRfSlew` of each vertex's pin in the power scene (`slews`, that scene's): the pin's
+/// LOAD vertex (`pinLoadVertex`: a bidirect pin's driver reads the load vertex just before it, the
+/// same connection), the mean of its MAX rise and fall slews, an ideal clock pin's ideal slew (0)
+/// in their place ([`vyges_sta::power::avg_rf_slew`]). OpenSTA `9514037` at the b6cfa691 pin; it
+/// was the least of the (rise + fall) / 2 means over every analysis point, min and max.
+pub fn power_scene_avg_rf_slews(slews: &[[[f32; 2]; 2]], is_driver: impl Fn(usize) -> bool, same_pin: impl Fn(usize, usize) -> bool, ideal_clock: impl Fn(usize) -> bool) -> Vec<f32> {
+    (0..slews.len())
+        .map(|v| {
+            let load = if is_driver(v) && v > 0 && !is_driver(v - 1) && same_pin(v - 1, v) { v - 1 } else { v };
+            power::avg_rf_slew(&slews[load], (ideal_clock(load) || ideal_clock(v)).then_some([0.0; 2]))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rule (`Power::getAvgRfSlew` at the b6cfa691 pin): the 1/slew bound reads the mean of the
+    /// pin's MAX rise and fall slews in the power scene — not the least mean over min and max —
+    /// from the pin's load vertex, and an ideal clock pin reads its ideal slew (0: no bound).
+    #[test]
+    fn the_bound_slew_is_the_power_scene_max_rise_fall_mean_at_the_load_vertex() {
+        // [rf][mm]: min slews 1 and 3, max slews 2 and 6 -> max mean 4 (the least mean was 2)
+        let s = [[1.0f32, 2.0], [3.0, 6.0]];
+        let t = [[1.0f32, 10.0], [1.0, 20.0]];
+        // 0: a plain driver; 1, 2: a bidirect pin (load, then driver); 3: an ideal clock pin
+        let slews = [s, t, s, s];
+        let is_driver = |v: usize| v != 1;
+        let same_pin = |v: usize, w: usize| (v, w) == (1, 2);
+        let got = power_scene_avg_rf_slews(&slews, is_driver, same_pin, |v| v == 3);
+        assert_eq!(got, vec![4.0, 15.0, 15.0, 0.0]);
     }
-    least
 }
