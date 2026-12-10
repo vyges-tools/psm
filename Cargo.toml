@@ -19,7 +19,7 @@ vyges-events = { git = "https://github.com/vyges-tools/events", branch = "main",
 vyges-opendb = { git = "https://github.com/vyges-tools/opendb.git", branch = "repin-b6cfa691", optional = true }
 # Manhattan polygon sets (merging, slicing into rectangles) and the packed R-tree with its nearest
 # query: the router's transcriptions, geometry only (no database, no threads).
-vyges-drt = { git = "https://github.com/vyges-tools/drt", branch = "main", default-features = false }
+vyges-drt = { git = "https://github.com/vyges-tools/drt", branch = "repin-b6cfa691", default-features = false }
 # Liberty: the default library's operating-conditions voltage.
 vyges-sta = { git = "https://github.com/vyges-tools/sta.git", branch = "repin-b6cfa691" }
 # Gzipped liberty files.
