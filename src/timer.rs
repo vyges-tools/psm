@@ -54,8 +54,8 @@ pub fn activities_and_powers(db: &Db, inp: &TimerInputs<'_>, powers_scene: Optio
     for (corner, text) in inp.liberties {
         liberty.read(text)?;
         let group = vyges_sta::liberty_parse::parse(text)?;
-        if group.simple.iter().any(|(n, _)| n.starts_with("k_")) || group.groups_of("scaling_factors").next().is_some() {
-            return Err("liberty k_ scale factors are not modelled".into());
+        if !group.scale_factors_are_one() {
+            return Err("liberty k_ scale factors that change a value are not modelled".into());
         }
         let lib = Library::read(&group)?;
         // `read_liberty -corner c`: that scene's library only; without it, every scene's.
